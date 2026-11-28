@@ -2,18 +2,29 @@
 
 ## Client deployment
 
-New client images built from this source send reports to `la.qyp.life:7171/udp` and updates `cn.qyp.life` by default. For an explicit runtime configuration, set both overrides in the router's container project:
+The client reports the observed public IPv4 to `la.qyp.life:7171/udp` for the `cn.qyp.life` DNS record. Set these variables in the client runtime.
 
 ```text
 CLIENT_DOMAIN_NAME_OVERRIDE=cn.qyp.life
 SERVER_DOMAIN_NAME_OVERRIDE=la.qyp.life
+UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key
 ```
 
-The receiving host must run the UDP update server on port 7171 and have working access to the DNS updater. The client logs the observed public IPv4 separately from the DNS record returned by its resolver. It skips sending when it cannot observe a public IPv4. Set `WAN_IP_SOURCE_URL` and `WAN_IP_SOURCE_REQUIRED=1` when a router endpoint is the authoritative source.
+Install Python dependencies from `Client/requirements.txt` for a native client. On macOS, set `WAN_IP_SOURCE_URL=dns-sd://gateway` and `WAN_IP_SOURCE_REQUIRED=1` to use the router's reported WAN address. Other deployments can supply a router endpoint URL or use the existing public IP services. The client skips sending when it cannot observe a valid public IPv4.
 
-## Server Start Command
+Use `python3 Client/UDPClient.py --once` for a single report on macOS or Linux. On Windows use `py -3 Client/UDPClient.py --once` with a supported WAN source. A successful exit confirms the client sent a datagram. Check the receiver log and the authoritative DNS record for the result.
+
+## Receiver deployment
+
+Generate a 32-byte report key and provision it privately on both hosts. The receiver uses `UDP_REPORT_KEY_FILE` to read the key and `UDP_REPORT_DOMAIN=cn.qyp.life` to limit signed reports to that record. An unsigned receiver accepts loopback traffic for local use.
+
+On the Linux Docker host, put `IPV4_DOMAIN_UPDATE_LAMBDA`, `SERVER_DOMAIN_NAME`, `UDP_REPORT_DOMAIN`, and `UDP_REPORT_KEY_FILE` in a private runtime environment file. Set the key path inside the container to `/run/udpipupdate/report.key`. Bind mount the key read-only. Cloud credentials and the updater URL belong in runtime configuration.
+
 ```bash
-docker rm -f udpserver && docker pull --platform linux/arm64 qinbatista/udpserver && docker run -d --platform linux/arm64 --name udpserver --restart=always -p 7171:7171/udp -e IP_MONITOR_INTERVAL_MINUTES=1 -e SERVER_DOMAIN_NAME=timov4.qyp.life qinbatista/udpserver
+docker run -d --name udpserver --restart unless-stopped --network host \
+  --env-file ./udpserver.env \
+  --mount "type=bind,source=$PWD/report.key,target=/run/udpipupdate/report.key,readonly" \
+  qinbatista/udpserver:latest
 ```
 
-The client now sends UDP IP updates every interval (default: 1 minute), and the server checks local DNS first: if the domain already points to that IP it skips updating, otherwise it keeps uploading until DNS matches.
+The host firewall and WAN gateway must pass UDP 7171 to the receiver. A signed report triggers the updater when the record differs. The receiver logs a matching record without making a redundant write.

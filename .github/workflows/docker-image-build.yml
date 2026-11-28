@@ -33,11 +33,6 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: qinbatista/udpserver:latest
-          build-args: |
-            AWS_KEY=${{ secrets.AWS_KEY }}
-            AWS_SECRET=${{ secrets.AWS_ACCESS }}
-            IPV4_DOMAIN_UPDATE_LAMBDA=${{ vars.IPV4_DOMAIN_UPDATE_LAMBDA }}
-            SERVER_DOMAIN_NAME=${{ vars.SERVER_DOMAIN_NAME }}
 
       - name: Build and push udpclient Docker image
         uses: docker/build-push-action@v4

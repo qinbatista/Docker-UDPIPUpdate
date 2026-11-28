@@ -1,3 +1,5 @@
 # Address update receiver
 
-`Server/UDPServer.py` receives the reported IPv4 and uses the DNS updater when the resolved record differs. The receiver owns the UDP listener, DNS checks and update outcome. Receiver provisioning and provider access are separate operational dependencies of the client. Preserve the existing report format and the receiver's runtime credential boundary.
+`Server/UDPServer.py` owns the UDP listener, report authentication, allowed DNS record and update outcome. The public listener requires a runtime key and validates the signature, report age and order before checking DNS. The loopback listener supports unsigned reports. The receiver starts in the foreground so a bind failure exits the container.
+
+The image contains the receiver code and dependencies. The deployment owns the report key and DNS updater configuration.

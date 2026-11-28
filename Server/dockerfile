@@ -1,55 +1,8 @@
 FROM python:3.10-alpine3.16
 
-# -------------------
-# Build arguments
-# -------------------
-ARG AWS_KEY
-ARG AWS_SECRET
-ARG IPV4_DOMAIN_UPDATE_LAMBDA
-ARG SERVER_DOMAIN_NAME
-
-# -------------------
-# Environment variables
-# -------------------
-ENV IPV4_DOMAIN_UPDATE_LAMBDA=${IPV4_DOMAIN_UPDATE_LAMBDA} \
-    SERVER_DOMAIN_NAME=${SERVER_DOMAIN_NAME}
-
-# -------------------
-# Set working directory and copy code
-# -------------------
 WORKDIR /app
-COPY . /app
-
-# -------------------
-# Install Python dependencies
-# -------------------
-RUN pip install --upgrade pip && \
-    pip install -r requirements.txt
-
-# -------------------
-# Install additional packages: AWS CLI, curl, and supervisor
-# -------------------
-RUN apk add --no-cache aws-cli curl supervisor
-
-# -------------------
-# Configure AWS CLI with provided credentials
-# -------------------
-RUN aws configure set aws_access_key_id "${AWS_KEY}" && \
-    aws configure set aws_secret_access_key "${AWS_SECRET}" && \
-    aws configure set default.region us-west-2 && \
-    aws configure set region us-west-2 --profile testing
-
-# -------------------
-# Configure Supervisor to run UDPServer.py
-# -------------------
-RUN echo "[supervisord]" > /etc/supervisord.conf && \
-    echo "nodaemon=true" >> /etc/supervisord.conf && \
-    echo "[program:UDPServer]" >> /etc/supervisord.conf && \
-    echo "command=python3 /app/UDPServer.py" >> /etc/supervisord.conf
-
-# -------------------
-# Expose UDP port 7171
-# -------------------
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt && apk add --no-cache aws-cli
+COPY UDPServer.py LightSailManager.py ECSManager.py ./
 EXPOSE 7171/udp
-
-CMD ["supervisord", "-c", "/etc/supervisord.conf"]
+CMD ["python3", "-u", "/app/UDPServer.py"]

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import hmac
 import ipaddress
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 import requests
 
@@ -34,6 +36,10 @@ class UDPClient:
         self._wan_ip_source_token_header = (os.environ.get("WAN_IP_SOURCE_TOKEN_HEADER", "Authorization") or "Authorization").strip()
         self._wan_ip_source_json_key = (os.environ.get("WAN_IP_SOURCE_JSON_KEY", "") or "").strip()
         self._wan_ip_source_required = (os.environ.get("WAN_IP_SOURCE_REQUIRED", "0") or "0").strip().lower() in {"1", "true", "yes"}
+        key_path = os.environ.get("UDP_REPORT_KEY_FILE")
+        self._report_key = Path(key_path).read_bytes() if key_path else None
+        if self._report_key is not None and len(self._report_key) != 32:
+            raise ValueError("UDP_REPORT_KEY_FILE must contain a 32-byte key.")
         self._ipv4_services = self._load_public_ip_services()
         self._public_ip_service_index = 0
         self._max_log_size_bytes = 10 * 1024 * 1024
@@ -137,6 +143,8 @@ class UDPClient:
         return "0.0.0.0"
 
     def _get_router_wan_ip(self):
+        if self._wan_ip_source_url == "dns-sd://gateway":
+            return self._get_macos_gateway_ipv4(), self._wan_ip_source_url
         if not self._wan_ip_source_url:
             return "0.0.0.0", "router:none"
         try:
@@ -150,6 +158,31 @@ class UDPClient:
             self._log_with_cooldown("router-wan-ip-failed", f"[router-wan-ip] lookup failed: {error}", 300)
             return "0.0.0.0", self._wan_ip_source_url
 
+    def _get_macos_gateway_ipv4(self):
+        if sys.platform != "darwin":
+            return "0.0.0.0"
+        master, slave = os.openpty()
+        try:
+            with subprocess.Popen(["dns-sd", "-X"], stdout=slave, stderr=subprocess.DEVNULL) as query:
+                try:
+                    query.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    query.terminate()
+            os.set_blocking(master, False)
+            output = os.read(master, 4096).decode("utf-8", errors="replace")
+        except (BlockingIOError, FileNotFoundError):
+            return "0.0.0.0"
+        finally:
+            os.close(master)
+            os.close(slave)
+        for line in output.splitlines():
+            fields = line.split()
+            if len(fields) == 7 and fields[3:] == ["0", "0", "0", "0"]:
+                address = self._normalize_global_ipv4(fields[2])
+                if address:
+                    return address
+        return "0.0.0.0"
+
     def ping_server(self):
         while True:
             reachable = 0
@@ -158,9 +191,14 @@ class UDPClient:
             for server in self._target_servers:
                 try:
                     server_ip = socket.gethostbyname(server)
-                    process = subprocess.Popen(f"ping -c 1 {server_ip}", stdout=subprocess.PIPE, universal_newlines=True, shell=True)
-                    process.wait()
-                    if process.returncode == 0:
+                    count_flag = "-n" if sys.platform == "win32" else "-c"
+                    result = subprocess.run(
+                        ["ping", count_flag, "1", server_ip],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=self._ping_interval_seconds,
+                        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+                    )
+                    if result.returncode == 0:
                         reachable = 1
                         connected_server = server
                         connected_server_ip = server_ip
@@ -246,38 +284,45 @@ class UDPClient:
         merged_domain = f"{self._my_domain}@{dns_ip if dns_status == 'ok' else '-'}"
         return f"[client={normalized_client_ip if normalized_client_ip else '-'}(source={source_text if source_text else '-'})] [domain={merged_domain}] [connectivity={connectivity_text}]||"
 
+    def report_once(self, udp_client):
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ip_value = self._select_update_ip()
+        sent = False
+        if ip_value != "0.0.0.0":
+            domain = self._my_domain.lower().rstrip(".")
+            message = f"{domain},v4,{ip_value},{self._can_connect}".encode("utf-8")
+            if self._report_key is not None:
+                message += f",{int(time.time())}".encode("ascii")
+                signature = hmac.new(self._report_key, message, "sha256").hexdigest()
+                message += f",{signature}".encode("ascii")
+            for server in self._target_servers:
+                try:
+                    addr = socket.gethostbyname(server)
+                    udp_client.sendto(message, (addr, self._udp_port))
+                    sent = True
+                except OSError as error:
+                    self._log_with_cooldown(f"update-error-{server}", f"[{timestamp}][update] send_failed={server}:{self._udp_port} error={error}", 600)
+        connectivity_text = self._format_connectivity_text()
+        self.__log(f"[{timestamp}] {self._format_update_log(ip_value, connectivity_text, self._last_ip_source)}")
+        return sent
+
     def update_server(self):
-        udp_client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        udp_client.settimeout(5)
-        while True:
-            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            try:
-                connectivity_payload = str(self._can_connect)
-                connectivity_text = self._format_connectivity_text()
-                ip_value = self._select_update_ip()
-                if ip_value != "0.0.0.0":
-                    message = f"{self._my_domain},v4,{ip_value},{connectivity_payload}".encode("utf-8")
-                    for server in self._target_servers:
-                        try:
-                            addr = socket.gethostbyname(server)
-                            udp_client.sendto(message, (addr, self._udp_port))
-                        except OSError as error:
-                            self._log_with_cooldown(f"update-error-{server}", f"[{ts}][update] send_failed={server}:{self._udp_port} error={error}", 600)
-                self.__log(f"[{ts}] {self._format_update_log(ip_value, connectivity_text, self._last_ip_source)}")
-            except Exception as error:
-                self.__log(f"[{ts}][update] cycle_error={error}")
-            time.sleep(self._update_interval_seconds)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_client:
+            udp_client.settimeout(5)
+            while True:
+                try:
+                    self.report_once(udp_client)
+                except (OSError, ValueError) as error:
+                    self.__log(f"[{datetime.now():%Y-%m-%d %H:%M:%S}][update] cycle_error={error}")
+                time.sleep(self._update_interval_seconds)
 
 
 if __name__ == "__main__":
-    while True:
-        client_domain_name = (os.environ.get("CLIENT_DOMAIN_NAME_OVERRIDE") or os.environ.get("CLIENT_DOMAIN_NAME", "")).strip()
-        server_domain_names = (os.environ.get("SERVER_DOMAIN_NAME_OVERRIDE") or os.environ.get("SERVER_DOMAIN_NAME", "")).strip()
-        ddns_client = UDPClient(client_domain_name, server_domain_names)
-        threading.Thread(target=ddns_client.ping_server, daemon=True).start()
-        threading.Thread(target=ddns_client.update_server, daemon=True).start()
-        start = time.time()
-        while True:
-            time.sleep(1)
-            if time.time() - start > 600:
-                os.execv(sys.executable, ["python"] + sys.argv)
+    client_domain_name = (os.environ.get("CLIENT_DOMAIN_NAME_OVERRIDE") or os.environ.get("CLIENT_DOMAIN_NAME", "")).strip()
+    server_domain_names = (os.environ.get("SERVER_DOMAIN_NAME_OVERRIDE") or os.environ.get("SERVER_DOMAIN_NAME", "")).strip()
+    ddns_client = UDPClient(client_domain_name, server_domain_names, log_file=os.environ.get("UDP_CLIENT_LOG_FILE"))
+    if sys.argv[1:] == ["--once"]:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_client:
+            sys.exit(0 if ddns_client.report_once(udp_client) else 1)
+    threading.Thread(target=ddns_client.ping_server, daemon=True).start()
+    ddns_client.update_server()

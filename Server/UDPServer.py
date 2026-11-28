@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import hmac
 import os
 import threading
 import time
 import ipaddress
 from datetime import datetime
+from pathlib import Path
 from socket import AF_INET, AF_INET6, SOCK_DGRAM, getaddrinfo, gethostbyname, socket
 
 import pytz
@@ -17,6 +19,19 @@ from LightSailManager import LightSail
 class UDPServer:
     def __init__(self, port=7171, log_file=None):
         self.port = port
+        key_path = os.environ.get("UDP_REPORT_KEY_FILE")
+        self._report_key = Path(key_path).read_bytes() if key_path else None
+        self._report_domain = os.environ.get("UDP_REPORT_DOMAIN", "").strip().lower().rstrip(".")
+        self._listen_host = os.environ.get("UDP_LISTEN_HOST", "" if key_path else "127.0.0.1")
+        self._last_report_time = 0
+        self.lambda_url = os.environ.get("IPV4_DOMAIN_UPDATE_LAMBDA", "")
+        if self._report_key is not None:
+            if len(self._report_key) != 32 or not self._report_domain:
+                raise ValueError("Set a 32-byte UDP_REPORT_KEY_FILE and the allowed UDP_REPORT_DOMAIN.")
+            if not self.lambda_url:
+                raise ValueError("Set IPV4_DOMAIN_UPDATE_LAMBDA in the receiver runtime.")
+        elif self._listen_host != "127.0.0.1":
+            raise ValueError("An externally bound UDP receiver requires UDP_REPORT_KEY_FILE.")
         self.server_socket = socket(AF_INET, SOCK_DGRAM)
         if not log_file:
             script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -36,18 +51,18 @@ class UDPServer:
             ip_monitor_interval_seconds = int(os.environ.get("IP_MONITOR_INTERVAL_SECONDS", "60"))
         self._ip_monitor_interval_seconds = max(60, ip_monitor_interval_seconds)
         self.timezone = pytz.timezone("Asia/Shanghai")
-        self.lambda_url = os.environ.get("IPV4_DOMAIN_UPDATE_LAMBDA", "")
         if not self.lambda_url:
             self.log("IPV4_DOMAIN_UPDATE_LAMBDA not set.")
         self.running = True
         self._ipv4_services = ["https://checkip.amazonaws.com", "https://api.ipify.org", "https://ifconfig.me/ip", "https://ipinfo.io/ip"]
         self._ipv6_services = ["https://api6.ipify.org", "https://ifconfig.co/ip", "https://ipv6.icanhazip.com", "https://ip6.seeip.org"]
-        self.log(f"Initial IPv4={self.get_ipv4()}, Initial IPv6={self.get_ipv6()}")
-        self.__light_sail = LightSail()
+        if self._report_key is None:
+            self.log(f"Initial IPv4={self.get_ipv4()}, Initial IPv6={self.get_ipv6()}")
+        self.__light_sail = LightSail() if self._report_key is None else None
         self.excluded_domains = ["la.qinyupeng.com", "timov4.qyp.life"]
         self.excluded_ips_cache = {"ips": set(), "last_updated": 0}
         self._server_domain_name = (os.environ.get("SERVER_DOMAIN_NAME", "") or "").strip()
-        self._server_ip_snapshot = "-"
+        self._server_ip_snapshot = self._resolve_domain_ipv4(self._server_domain_name)[0] or "-"
 
     def log(self, msg):
         ts = datetime.now(self.timezone).strftime("%Y-%m-%d %H:%M:%S")
@@ -225,20 +240,39 @@ class UDPServer:
             payload = {"client_ip": client_ip, "connectivity": connectivity, "domain_name": domain_name}
             response = requests.post(self.lambda_url, json=payload, timeout=10)
             if response.status_code >= 400:
-                self.log(f"Lambda update failed: status={response.status_code}, body={response.text}")
+                self.log(f"Lambda update failed: status={response.status_code}")
                 return False
-
-            try:
-                response_json = response.json()
-                if response_json.get("message") != "DNS record updated successfully!":
-                    self.log(f"Lambda update response: {response.text}")
-            except ValueError:
-                self.log(f"Lambda update response (non-JSON): {response.text}")
-
-            return True
-        except Exception as e:
-            self.log(f"Error calling lambda: {e}")
+            result = response.json()
+            return isinstance(result, dict) and result.get("message") == "DNS record updated successfully!"
+        except (requests.RequestException, ValueError) as error:
+            self.log(f"Lambda request failed: {type(error).__name__}")
             return False
+
+    def _decode_report(self, data):
+        if self._report_key is None:
+            return data.decode("utf-8").strip().split(",")
+
+        message, separator, signature = data.rpartition(b",")
+        if not separator or len(signature) != 64:
+            return []
+        expected_signature = hmac.new(self._report_key, message, "sha256").hexdigest().encode("ascii")
+        if not hmac.compare_digest(signature, expected_signature):
+            return []
+        fields = message.decode("utf-8").split(",")
+        if len(fields) != 5:
+            return []
+        domain, protocol, address, connectivity, timestamp = fields
+        if domain != self._report_domain or protocol != "v4" or connectivity not in {"0", "1"}:
+            return []
+        if not timestamp.isascii() or not timestamp.isdecimal():
+            return []
+        reported_at = int(timestamp)
+        if abs(time.time() - reported_at) > 180 or reported_at <= self._last_report_time:
+            return []
+        if not self._normalize_global_ipv4(address):
+            return []
+        self._last_report_time = reported_at
+        return fields[:4]
 
     def restart_udp_server(self):
         self.log("Restarting UDP server...")
@@ -259,18 +293,16 @@ class UDPServer:
         # Dictionary to track the last logged state for non-v4 fallback logs.
         self.last_logged_states = {}
 
-        try:
-            self.server_socket.bind(("", self.port))
-            self.log(f"UDP server started on port {self.port}.")
-        except Exception as e:
-            self.log(f"Failed to bind on port {self.port}: {e}")
-            return
+        self.server_socket.bind((self._listen_host, self.port))
+        self.log(f"UDP server started on port {self.port}.")
 
         while self.running:
             try:
                 data, addr = self.server_socket.recvfrom(1024)
                 sender_ip, sender_port = addr
-                msg = data.decode("utf-8").strip().split(",")
+                msg = self._decode_report(data)
+                if not msg:
+                    continue
                 log_key = f"{sender_ip}:invalid"
 
                 if len(msg) >= 4:
@@ -300,7 +332,7 @@ class UDPServer:
                                 else:
                                     failed_msg = self._format_client_server_update_log(sender_ip, reported_ip, domain_name, dns_ip, "not_updated", "lambda_call_failed")
                                     self._log_periodic_state(decision_key, failed_msg, self._receive_log_interval_seconds)
-                            if connectivity == "0":
+                            if self._report_key is None and connectivity == "0":
                                 if domain_name not in self.connectivity_0_start_time:
                                     self.connectivity_0_start_time[domain_name] = time.time()
                                 else:
@@ -369,12 +401,11 @@ class UDPServer:
         return t
 
     def start(self):
-        self.start_receive_thread()
-        self.start_ip_monitor_thread()
+        if self._report_key is None and self._server_domain_name:
+            self.start_ip_monitor_thread()
+        self.receive_loop()
 
 
 if __name__ == "__main__":
     server = UDPServer()
     server.start()
-    while True:
-        time.sleep(1)
