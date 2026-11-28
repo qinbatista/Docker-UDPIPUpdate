@@ -21,10 +21,10 @@ Generate a 32-byte report key and provision it privately on both hosts. The rece
 On the Linux Docker host, put `IPV4_DOMAIN_UPDATE_LAMBDA`, `SERVER_DOMAIN_NAME`, `UDP_REPORT_DOMAIN`, and `UDP_REPORT_KEY_FILE` in a private runtime environment file. Set the key path inside the container to `/run/udpipupdate/report.key`. Bind mount the key read-only. Cloud credentials and the updater URL belong in runtime configuration.
 
 ```bash
-docker run -d --name udpserver --restart unless-stopped --network host \
+docker run -d --name udpserver --restart unless-stopped --publish 7171:7171/udp \
   --env-file ./udpserver.env \
   --mount "type=bind,source=$PWD/report.key,target=/run/udpipupdate/report.key,readonly" \
   qinbatista/udpserver:latest
 ```
 
-The host firewall and WAN gateway must pass UDP 7171 to the receiver. A signed report triggers the updater when the record differs. The receiver logs a matching record without making a redundant write.
+Docker bridge networking publishes UDP 7171 to the host. Add the intended host address before the published port to restrict the binding to one interface. The host firewall and WAN gateway must pass UDP 7171. A signed report triggers the updater when the record differs. The receiver logs a matching record without making a redundant write.
