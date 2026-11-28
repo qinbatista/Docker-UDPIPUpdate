@@ -1,13 +1,14 @@
 FROM python:3.8.13-alpine3.16 as python
 
-ARG CLIENT_DOMAIN_NAME
+ARG CLIENT_DOMAIN_NAME=cn.qyp.life
 ARG SERVER_DOMAIN_NAME=la.qyp.life
 
 # Set environment variables for Python to access at runtime.
 ENV CLIENT_DOMAIN_NAME=${CLIENT_DOMAIN_NAME}
 ENV SERVER_DOMAIN_NAME=${SERVER_DOMAIN_NAME}
 
-COPY . /
+WORKDIR /
+COPY requirements.txt /requirements.txt
 
 # Install Python packages
 RUN pip3 install --upgrade pip && \
@@ -16,7 +17,7 @@ RUN pip3 install --upgrade pip && \
 # Install additional utilities
 RUN apk add --no-cache curl
 
-WORKDIR /
+COPY UDPClient.py /UDPClient.py
 
 STOPSIGNAL SIGINT
 CMD ["python3", "/UDPClient.py"]

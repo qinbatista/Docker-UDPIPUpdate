@@ -148,6 +148,9 @@ class UDPClient:
         if not self._wan_ip_source_url:
             return "0.0.0.0", "router:none"
         try:
+            if self._wan_ip_source_url.startswith("nat-pmp://"):
+                gateway = self._wan_ip_source_url[len("nat-pmp://"):]
+                return self._get_nat_pmp_ipv4(gateway), self._wan_ip_source_url
             response = requests.get(self._wan_ip_source_url, headers=self._router_api_headers(), timeout=5)
             response.raise_for_status()
             router_ip = self._extract_router_ip_from_response(response)
@@ -157,6 +160,18 @@ class UDPClient:
         except Exception as error:
             self._log_with_cooldown("router-wan-ip-failed", f"[router-wan-ip] lookup failed: {error}", 300)
             return "0.0.0.0", self._wan_ip_source_url
+
+    def _get_nat_pmp_ipv4(self, gateway):
+        address = str(ipaddress.IPv4Address(gateway))
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as query:
+            query.settimeout(3)
+            query.connect((address, 5351))
+            # Version zero, operation zero requests the external address.
+            query.send(b"\x00\x00")
+            reply = query.recv(13)
+        if len(reply) != 12 or reply[:4] != b"\x00\x80\x00\x00":
+            return "0.0.0.0"
+        return self._normalize_global_ipv4(socket.inet_ntoa(reply[8:12])) or "0.0.0.0"
 
     def _get_macos_gateway_ipv4(self):
         if sys.platform != "darwin":

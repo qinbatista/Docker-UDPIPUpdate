@@ -12,6 +12,19 @@ UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key
 
 Install Python dependencies from `Client/requirements.txt` for a native client. On macOS, set `WAN_IP_SOURCE_URL=dns-sd://gateway` and `WAN_IP_SOURCE_REQUIRED=1` to use the router's reported WAN address. Other deployments can supply a router endpoint URL or use the existing public IP services. The client skips sending when it cannot observe a valid public IPv4.
 
+Use `WAN_IP_SOURCE_URL=nat-pmp://192.168.10.1` in a container to query the physical gateway directly. Substitute the router's LAN IPv4 address for other deployments. Set `WAN_IP_SOURCE_REQUIRED=1` so the client skips the report if the router does not reply. The router must accept NAT-PMP address queries from the container's host network path.
+
+```bash
+docker run -d --name udpclient --restart unless-stopped \
+  --env CLIENT_DOMAIN_NAME_OVERRIDE=cn.qyp.life \
+  --env SERVER_DOMAIN_NAME_OVERRIDE=la.qyp.life \
+  --env WAN_IP_SOURCE_URL=nat-pmp://192.168.10.1 \
+  --env WAN_IP_SOURCE_REQUIRED=1 \
+  --env UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key \
+  --mount "type=bind,source=$PWD/report.key,target=/run/udpipupdate/report.key,readonly" \
+  qinbatista/udpclient:latest
+```
+
 Use `python3 Client/UDPClient.py --once` for a single report on macOS or Linux. On Windows use `py -3 Client/UDPClient.py --once` with a supported WAN source. A successful exit confirms the client sent a datagram. Check the receiver log and the authoritative DNS record for the result.
 
 ## Receiver deployment
