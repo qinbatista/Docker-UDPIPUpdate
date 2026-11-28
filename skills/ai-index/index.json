@@ -49,6 +49,13 @@
           "symbol": "Client image receiver default",
           "anchor": "ARG SERVER_DOMAIN_NAME=la.qyp.life",
           "summary": "Supply the standard receiver host for a new image build and preserve the runtime override."
+        },
+        {
+          "id": "macos-forward-report",
+          "file": "Client/MacUDPBridge.py",
+          "symbol": "MacBridge.forward_report",
+          "anchor": "def forward_report(self, packet):",
+          "summary": "Resolve the receiver through the router and forward the container datagram over the physical macOS interface."
         }
       ]
     },

@@ -27,6 +27,28 @@ docker run -d --name udpclient --restart unless-stopped \
 
 Use `python3 Client/UDPClient.py --once` for a single report on macOS or Linux. On Windows use `py -3 Client/UDPClient.py --once` with a supported WAN source. A successful exit confirms the client sent a datagram. Check the receiver log and the authoritative DNS record for the result.
 
+### Docker Desktop with a VPN on macOS
+
+If Docker Desktop gets synthetic DNS answers or fails to reach the router's NAT-PMP service, run the bridge on the Mac host. Use the physical interface and its router address.
+
+```bash
+python3 Client/MacUDPBridge.py --interface en0 --gateway 192.168.10.1
+```
+
+The bridge reads the router's WAN IPv4 over NAT-PMP and forwards the container's UDP packets to `la.qyp.life:7171` over the physical interface. It uses the router's DNS to resolve the receiver. Both bridge listeners bind to the Mac's loopback address. Keep the bridge running with the container. To start after sign-in, run the bridge as a user LaunchAgent and enable Docker Desktop's sign-in startup.
+
+```bash
+docker run -d --name udpclient --restart unless-stopped \
+  --env CLIENT_DOMAIN_NAME_OVERRIDE=cn.qyp.life \
+  --env SERVER_DOMAIN_NAME_OVERRIDE=host.docker.internal \
+  --env WAN_IP_SOURCE_URL=http://host.docker.internal:15351/wan-ip \
+  --env WAN_IP_SOURCE_REQUIRED=1 \
+  --env NO_PROXY=host.docker.internal \
+  --env UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key \
+  --mount "type=bind,source=$PWD/report.key,target=/run/udpipupdate/report.key,readonly" \
+  qinbatista/udpclient:latest
+```
+
 ## Receiver deployment
 
 Generate a 32-byte report key and provision it privately on both hosts. The receiver uses `UDP_REPORT_KEY_FILE` to read the key and `UDP_REPORT_DOMAIN=cn.qyp.life` to limit signed reports to that record. An unsigned receiver accepts loopback traffic for local use.
