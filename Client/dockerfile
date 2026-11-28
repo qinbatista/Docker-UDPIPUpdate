@@ -1,11 +1,7 @@
-FROM python:3.8.13-alpine3.16 as python
+FROM python:3.8.13-alpine3.16
 
-ARG CLIENT_DOMAIN_NAME=cn.qyp.life
-ARG SERVER_DOMAIN_NAME=la.qyp.life
-
-# Set environment variables for Python to access at runtime.
-ENV CLIENT_DOMAIN_NAME=${CLIENT_DOMAIN_NAME}
-ENV SERVER_DOMAIN_NAME=${SERVER_DOMAIN_NAME}
+ENV UDP_REPORT_KEY_REQUIRED=1 \
+    UDP_CLIENT_LOG_FILE=-
 
 WORKDIR /
 COPY requirements.txt /requirements.txt

@@ -44,11 +44,11 @@
           "summary": "Log the current observation and resolved DNS value independently."
         },
         {
-          "id": "receiver-default",
-          "file": "Client/dockerfile",
-          "symbol": "Client image receiver default",
-          "anchor": "ARG SERVER_DOMAIN_NAME=la.qyp.life",
-          "summary": "Supply the standard receiver host for a new image build and preserve the runtime override."
+          "id": "require-report-key",
+          "file": "Client/UDPClient.py",
+          "symbol": "UDPClient.__init__",
+          "anchor": "if key_required and not key_path:",
+          "summary": "Require the configured runtime signing key when the client image requests signed reporting."
         },
         {
           "id": "macos-forward-report",

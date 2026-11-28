@@ -37,6 +37,9 @@ class UDPClient:
         self._wan_ip_source_json_key = (os.environ.get("WAN_IP_SOURCE_JSON_KEY", "") or "").strip()
         self._wan_ip_source_required = (os.environ.get("WAN_IP_SOURCE_REQUIRED", "0") or "0").strip().lower() in {"1", "true", "yes"}
         key_path = os.environ.get("UDP_REPORT_KEY_FILE")
+        key_required = os.environ.get("UDP_REPORT_KEY_REQUIRED", "0").strip().lower() in {"1", "true", "yes"}
+        if key_required and not key_path:
+            raise ValueError("Mount the receiver's 32-byte report key and set UDP_REPORT_KEY_FILE to its path in the container.")
         self._report_key = Path(key_path).read_bytes() if key_path else None
         if self._report_key is not None and len(self._report_key) != 32:
             raise ValueError("UDP_REPORT_KEY_FILE must contain a 32-byte key.")
@@ -62,6 +65,9 @@ class UDPClient:
         self._udp_port = int(os.environ.get("UDP_SERVER_PORT", "7171"))
 
     def __log(self, message):
+        if self._log_file == "-":
+            print(message, flush=True)
+            return
         with open(self._log_file, "a+") as file_handle:
             file_handle.write(message + "\n")
         if os.path.getsize(self._log_file) > self._max_log_size_bytes:
@@ -335,7 +341,10 @@ class UDPClient:
 if __name__ == "__main__":
     client_domain_name = (os.environ.get("CLIENT_DOMAIN_NAME_OVERRIDE") or os.environ.get("CLIENT_DOMAIN_NAME", "")).strip()
     server_domain_names = (os.environ.get("SERVER_DOMAIN_NAME_OVERRIDE") or os.environ.get("SERVER_DOMAIN_NAME", "")).strip()
-    ddns_client = UDPClient(client_domain_name, server_domain_names, log_file=os.environ.get("UDP_CLIENT_LOG_FILE"))
+    try:
+        ddns_client = UDPClient(client_domain_name, server_domain_names, log_file=os.environ.get("UDP_CLIENT_LOG_FILE"))
+    except (OSError, ValueError) as error:
+        sys.exit(f"UDP client configuration error: {error}")
     if sys.argv[1:] == ["--once"]:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_client:
             sys.exit(0 if ddns_client.report_once(udp_client) else 1)

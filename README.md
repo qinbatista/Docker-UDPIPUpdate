@@ -1,65 +1,62 @@
 # UDP IP Update System
 
-## Client deployment
+## Start the public client image
 
-The client reports the observed public IPv4 to `la.qyp.life:7171/udp` for the `cn.qyp.life` DNS record. Set these variables in the client runtime.
+The client reports a freshly observed public IPv4 to your UDP receiver. It supports Linux AMD64 and ARM64. Set the DNS record you own, the receiver address, and the path of the receiver's shared 32-byte report key.
 
-```text
-CLIENT_DOMAIN_NAME_OVERRIDE=cn.qyp.life
-SERVER_DOMAIN_NAME_OVERRIDE=la.qyp.life
+Save the following as `udpclient.env` and substitute your deployment values.
+
+```dotenv
+CLIENT_DOMAIN_NAME=vpn.example.net
+SERVER_DOMAIN_NAME=receiver.example.net
 UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key
 ```
 
-Install Python dependencies from `Client/requirements.txt` for a native client. On macOS, set `WAN_IP_SOURCE_URL=dns-sd://gateway` and `WAN_IP_SOURCE_REQUIRED=1` to use the router's reported WAN address. Other deployments can supply a router endpoint URL or use the existing public IP services. The client skips sending when it cannot observe a valid public IPv4.
+Keep the same private report key on both hosts. Change the bind-mount source to the absolute path of your key file. The receiver uses UDP port `7171` by default. Set `UDP_SERVER_PORT` in the client environment for a receiver on a different port.
 
-Use `WAN_IP_SOURCE_URL=nat-pmp://192.168.10.1` in a container to query the physical gateway directly. Substitute the router's LAN IPv4 address for other deployments. Set `WAN_IP_SOURCE_REQUIRED=1` so the client skips the report if the router does not reply. The router must accept NAT-PMP address queries from the container's host network path.
-
-```bash
-docker run -d --name udpclient --restart unless-stopped \
-  --env CLIENT_DOMAIN_NAME_OVERRIDE=cn.qyp.life \
-  --env SERVER_DOMAIN_NAME_OVERRIDE=la.qyp.life \
-  --env WAN_IP_SOURCE_URL=nat-pmp://192.168.10.1 \
-  --env WAN_IP_SOURCE_REQUIRED=1 \
-  --env UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key \
-  --mount "type=bind,source=$PWD/report.key,target=/run/udpipupdate/report.key,readonly" \
-  qinbatista/udpclient:latest
+```sh
+docker pull qinbatista/udpclient:latest
+docker run -d --name udpclient --restart unless-stopped --env-file ./udpclient.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/udpclient:latest
+docker logs udpclient
 ```
 
-Use `python3 Client/UDPClient.py --once` for a single report on macOS or Linux. On Windows use `py -3 Client/UDPClient.py --once` with a supported WAN source. A successful exit confirms the client sent a datagram. Check the receiver log and the authoritative DNS record for the result.
+For a one-shot check, run the same image with the same environment and mount, and append `python3 /UDPClient.py --once` after the image name. A successful exit confirms the datagram was sent. Confirm the received report and DNS result at the receiver. Existing `CLIENT_DOMAIN_NAME_OVERRIDE` and `SERVER_DOMAIN_NAME_OVERRIDE` values take precedence over their base runtime variables.
+
+### Select the WAN address source
+
+The client can read a router endpoint or use the built-in public IP services. Set `WAN_IP_SOURCE_URL=nat-pmp://192.168.1.1` to ask a NAT-PMP-capable gateway, using its actual LAN address. Set `WAN_IP_SOURCE_REQUIRED=1` to skip reporting when the configured source cannot supply a public IPv4.
+
+For a native client, install the dependencies in `Client/requirements.txt`. On macOS, `WAN_IP_SOURCE_URL=dns-sd://gateway` selects the router's reported WAN IPv4. Use `python3 Client/UDPClient.py --once` on macOS and Linux, or `py -3 Client/UDPClient.py --once` on Windows.
 
 ### Docker Desktop with a VPN on macOS
 
-If Docker Desktop gets synthetic DNS answers or fails to reach the router's NAT-PMP service, run the bridge on the Mac host. Use the physical interface and its router address.
+Run the bridge on the Mac host if Docker Desktop receives synthetic DNS answers or cannot reach the physical gateway. Use the actual interface, gateway, and receiver address.
 
-```bash
-python3 Client/MacUDPBridge.py --interface en0 --gateway 192.168.10.1
+```sh
+python3 Client/MacUDPBridge.py --interface en0 --gateway 192.168.1.1 --receiver receiver.example.net
 ```
 
-The bridge reads the router's WAN IPv4 over NAT-PMP and forwards the container's UDP packets to `la.qyp.life:7171` over the physical interface. It uses the router's DNS to resolve the receiver. Both bridge listeners bind to the Mac's loopback address. Keep the bridge running with the container. To start after sign-in, run the bridge as a user LaunchAgent and enable Docker Desktop's sign-in startup.
+The bridge reads the router's WAN IPv4 over NAT-PMP and forwards the container's datagrams over the physical interface. It uses the router's DNS to resolve the receiver. Keep the bridge running with the container. Use these entries in `udpclient.env` alongside the DNS record and key settings.
 
-```bash
-docker run -d --name udpclient --restart unless-stopped \
-  --env CLIENT_DOMAIN_NAME_OVERRIDE=cn.qyp.life \
-  --env SERVER_DOMAIN_NAME_OVERRIDE=host.docker.internal \
-  --env WAN_IP_SOURCE_URL=http://host.docker.internal:15351/wan-ip \
-  --env WAN_IP_SOURCE_REQUIRED=1 \
-  --env NO_PROXY=host.docker.internal \
-  --env UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key \
-  --mount "type=bind,source=$PWD/report.key,target=/run/udpipupdate/report.key,readonly" \
-  qinbatista/udpclient:latest
+```dotenv
+SERVER_DOMAIN_NAME_OVERRIDE=host.docker.internal
+WAN_IP_SOURCE_URL=http://host.docker.internal:15351/wan-ip
+WAN_IP_SOURCE_REQUIRED=1
+NO_PROXY=host.docker.internal
 ```
 
-## Receiver deployment
+Use a user LaunchAgent for the bridge and enable Docker Desktop's sign-in startup if these services should resume after sign-in.
 
-Generate a 32-byte report key and provision it privately on both hosts. The receiver uses `UDP_REPORT_KEY_FILE` to read the key and `UDP_REPORT_DOMAIN=cn.qyp.life` to limit signed reports to that record. An unsigned receiver accepts loopback traffic for local use.
+## Start a receiver
 
-On the Linux Docker host, put `IPV4_DOMAIN_UPDATE_LAMBDA`, `SERVER_DOMAIN_NAME`, `UDP_REPORT_DOMAIN`, and `UDP_REPORT_KEY_FILE` in a private runtime environment file. Set the key path inside the container to `/run/udpipupdate/report.key`. Bind mount the key read-only. Cloud credentials and the updater URL belong in runtime configuration.
+Generate a 32-byte report key and provision it privately on both hosts. Set `UDP_REPORT_DOMAIN` to the single record the receiver may update. The receiver's private environment also contains `IPV4_DOMAIN_UPDATE_LAMBDA`, `SERVER_DOMAIN_NAME`, and `UDP_REPORT_KEY_FILE`. Set `UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key` and bind mount the same key read-only.
 
-```bash
-docker run -d --name udpserver --restart unless-stopped --publish 7171:7171/udp \
-  --env-file ./udpserver.env \
-  --mount "type=bind,source=$PWD/report.key,target=/run/udpipupdate/report.key,readonly" \
-  qinbatista/udpserver:latest
+```sh
+docker run -d --name udpserver --restart unless-stopped --publish 7171:7171/udp --env-file ./udpserver.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/udpserver:latest
 ```
 
-Docker bridge networking publishes UDP 7171 to the host. Add the intended host address before the published port to restrict the binding to one interface. The host firewall and WAN gateway must pass UDP 7171. A signed report triggers the updater when the record differs. The receiver logs a matching record without making a redundant write.
+Allow UDP `7171` to reach the receiver. The receiver verifies the report and submits a DNS update when the observed address differs.
+
+## Image releases
+
+The GitHub workflow publishes a client image tagged with the source commit, pulls both architecture variants anonymously, and checks that each sends a valid signed datagram before promoting the digest to `latest`. Receiver source changes also trigger the receiver image build.
