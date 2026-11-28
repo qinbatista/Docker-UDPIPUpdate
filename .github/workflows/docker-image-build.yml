@@ -102,7 +102,8 @@ jobs:
               exit 1
             fi
 
-            python3 - "$check/report.key" > "$check/ports" <<'PY' &
+            ports="$check/ports-${platform##*/}"
+            python3 - "$check/report.key" > "$ports" <<'PY' &
           from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
           from pathlib import Path
           from threading import Thread
@@ -131,10 +132,10 @@ jobs:
           PY
             receiver=$!
             for attempt in {1..20}; do
-              if test -s "$check/ports"; then break; fi
+              if test -s "$ports"; then break; fi
               sleep 1
             done
-            read -r wan_port udp_port < "$check/ports"
+            read -r wan_port udp_port < "$ports"
             docker run --pull never --rm --network host --platform "$platform" \
               --env CLIENT_DOMAIN_NAME_OVERRIDE=report.example.test --env SERVER_DOMAIN_NAME_OVERRIDE=127.0.0.1 \
               --env "UDP_SERVER_PORT=$udp_port" --env WAN_IP_SOURCE_REQUIRED=1 \
