@@ -18,6 +18,10 @@ class UDPClient:
     def __init__(self, client_domain_name, server_domain_names, log_file=None):
         self._my_domain = client_domain_name
         self._target_servers = [value.strip() for value in server_domain_names.split(",") if value.strip()] if server_domain_names else []
+        if not self._my_domain:
+            raise ValueError("Set CLIENT_DOMAIN_NAME or CLIENT_DOMAIN_NAME_OVERRIDE to the DNS record to update.")
+        if not self._target_servers:
+            raise ValueError("Set SERVER_DOMAIN_NAME or SERVER_DOMAIN_NAME_OVERRIDE to the UDP receiver.")
         if log_file is None:
             script_dir = os.path.dirname(os.path.abspath(__file__))
             log_file = os.path.join(script_dir, "udp_client.log")
@@ -34,8 +38,6 @@ class UDPClient:
         self._public_ip_service_index = 0
         self._max_log_size_bytes = 10 * 1024 * 1024
         self._log_cooldown = {}
-        self._last_observed_public_ip = None
-        self._last_upload_success_ip = None
         self._last_ip_source = "-"
         self._connect_fail_count = 0
         self._connect_fail_threshold = max(1, int(os.environ.get("CONNECTIVITY_FAIL_THRESHOLD", "3")))
@@ -230,27 +232,18 @@ class UDPClient:
             if router_ip != "0.0.0.0":
                 self._last_ip_source = f"router:{router_source}"
                 return router_ip
-            if self._wan_ip_source_required:
-                self._last_ip_source = f"router_failed:{router_source}"
-                return "0.0.0.0"
-            public_ip, public_source = self._get_public_client_ip()
-            if public_ip != "0.0.0.0":
-                self._last_ip_source = public_source
-                return public_ip
-            dns_ip, _ = self._get_dns_client_ip()
-            self._last_ip_source = f"dns:{self._my_domain if self._my_domain else '-'}"
-            return dns_ip
+        if self._wan_ip_source_required:
+            self._last_ip_source = f"router_failed:{self._wan_ip_source_url or '-'}"
+            return "0.0.0.0"
+
         public_ip, public_source = self._get_public_client_ip()
-        if public_ip != "0.0.0.0":
-            self._last_ip_source = public_source
-            return public_ip
-        dns_ip, _ = self._get_dns_client_ip()
-        self._last_ip_source = f"dns:{self._my_domain if self._my_domain else '-'}"
-        return dns_ip
+        self._last_ip_source = public_source
+        return public_ip
 
     def _format_update_log(self, client_ip, connectivity_text, source_text):
         normalized_client_ip = self._normalize_ipv4(client_ip) or client_ip
-        merged_domain = f"{self._my_domain if self._my_domain else '-'}@{normalized_client_ip if normalized_client_ip else '-'}"
+        dns_ip, dns_status = self._get_dns_client_ip()
+        merged_domain = f"{self._my_domain}@{dns_ip if dns_status == 'ok' else '-'}"
         return f"[client={normalized_client_ip if normalized_client_ip else '-'}(source={source_text if source_text else '-'})] [domain={merged_domain}] [connectivity={connectivity_text}]||"
 
     def update_server(self):
@@ -262,25 +255,14 @@ class UDPClient:
                 connectivity_payload = str(self._can_connect)
                 connectivity_text = self._format_connectivity_text()
                 ip_value = self._select_update_ip()
-                self._last_observed_public_ip = ip_value
-                should_send = True
-                if ip_value == "0.0.0.0":
-                    should_send = False
-                sent_servers = []
-                if should_send:
-                    message = f"{self._my_domain},v4,{ip_value},{connectivity_payload}"
+                if ip_value != "0.0.0.0":
+                    message = f"{self._my_domain},v4,{ip_value},{connectivity_payload}".encode("utf-8")
                     for server in self._target_servers:
                         try:
                             addr = socket.gethostbyname(server)
-                        except socket.gaierror:
-                            continue
-                        try:
-                            udp_client.sendto(message.encode("utf-8"), (addr, self._udp_port))
-                            sent_servers.append(server)
-                        except Exception:
-                            pass
-                    if sent_servers:
-                        self._last_upload_success_ip = ip_value
+                            udp_client.sendto(message, (addr, self._udp_port))
+                        except OSError as error:
+                            self._log_with_cooldown(f"update-error-{server}", f"[{ts}][update] send_failed={server}:{self._udp_port} error={error}", 600)
                 self.__log(f"[{ts}] {self._format_update_log(ip_value, connectivity_text, self._last_ip_source)}")
             except Exception as error:
                 self.__log(f"[{ts}][update] cycle_error={error}")

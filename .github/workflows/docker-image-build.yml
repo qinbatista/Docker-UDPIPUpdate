@@ -47,7 +47,4 @@ jobs:
           push: true
           tags: qinbatista/udpclient:latest
           build-args: |
-            AWS_KEY=${{ secrets.AWS_KEY }}
-            AWS_SECRET=${{ secrets.AWS_ACCESS }}
-            CLIENT_DOMAIN_NAME=${{ vars.CLIENT_DOMAIN_NAME }}
-            SERVER_DOMAIN_NAME=${{ vars.SERVER_DOMAIN_NAME }}
+            CLIENT_DOMAIN_NAME=${{ vars.CLIENT_DOMAIN_NAME || 'cn.qyp.life' }}

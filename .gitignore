@@ -3,3 +3,4 @@
 env
 Server/__pycache__
 Client/__pycache__
+/Cache/

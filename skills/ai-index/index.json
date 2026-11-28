@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "rules": {
+    "repository": "skills/ai-index/repository.md",
+    "structure": "skills/ai-index/structure.md",
+    "verification": "skills/ai-index/verification.md"
+  },
+  "modules": [
+    {
+      "id": "client",
+      "summary": "Report a freshly observed WAN IPv4 and log the resolved DNS record",
+      "document": "skills/ai-index/client.md",
+      "sources": [
+        "Client",
+        ".github/workflows/docker-image-build.yml",
+        "README.md"
+      ],
+      "dependencies": [
+        {
+          "module": "server",
+          "reason": "The receiving service listens for reports and applies DNS updates."
+        }
+      ],
+      "code_targets": [
+        {
+          "id": "select-wan-address",
+          "file": "Client/UDPClient.py",
+          "symbol": "UDPClient._select_update_ip",
+          "anchor": "def _select_update_ip(self):",
+          "summary": "Select a current public IPv4 from the allowed source or suppress the report."
+        },
+        {
+          "id": "send-report",
+          "file": "Client/UDPClient.py",
+          "symbol": "UDPClient.update_server",
+          "anchor": "def update_server(self):",
+          "summary": "Send the existing IPv4 report format to the configured UDP receivers."
+        },
+        {
+          "id": "report-log",
+          "file": "Client/UDPClient.py",
+          "symbol": "UDPClient._format_update_log",
+          "anchor": "def _format_update_log(self, client_ip, connectivity_text, source_text):",
+          "summary": "Log the current observation and resolved DNS value independently."
+        },
+        {
+          "id": "receiver-default",
+          "file": "Client/dockerfile",
+          "symbol": "Client image receiver default",
+          "anchor": "ARG SERVER_DOMAIN_NAME=la.qyp.life",
+          "summary": "Supply the standard receiver host for a new image build and preserve the runtime override."
+        }
+      ]
+    },
+    {
+      "id": "server",
+      "summary": "Read UDP IP reports and update a DNS record when required",
+      "document": "skills/ai-index/server.md",
+      "sources": [
+        "Server"
+      ],
+      "dependencies": [],
+      "code_targets": [
+        {
+          "id": "receive-update",
+          "file": "Server/UDPServer.py",
+          "symbol": "UDPServer.receive_loop",
+          "anchor": "def receive_loop(self):",
+          "summary": "Read the declared report fields and compare the received address with DNS before invoking the updater."
+        }
+      ]
+    }
+  ]
+}

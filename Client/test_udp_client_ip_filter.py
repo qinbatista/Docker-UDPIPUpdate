@@ -31,7 +31,8 @@ class TestUDPClientDNSIP(unittest.TestCase):
             raise ValueError("no json payload")
 
     def _build_client(self):
-        log_file = tempfile.NamedTemporaryFile(delete=False).name
+        with tempfile.NamedTemporaryFile(delete=False) as log_handle:
+            log_file = log_handle.name
         with patch.object(UDPClient, "_select_update_ip", return_value="0.0.0.0"):
             client = UDPClient("client.example.com", "server.example.com", log_file=log_file)
         return client, log_file
@@ -79,12 +80,12 @@ class TestUDPClientDNSIP(unittest.TestCase):
             self.assertEqual(client._select_update_ip(), self.PUBLIC_IP)
             self.assertEqual(client._last_ip_source, "https://api.ipify.org")
 
-    def test_select_update_ip_falls_back_to_dns_ip(self):
+    def test_select_update_ip_skips_when_only_dns_value_is_available(self):
         client, log_file = self._build_client()
         self._remember_temp(log_file)
         with patch.object(client, "_get_public_client_ip", return_value=("0.0.0.0", "public:none")), patch.object(client, "_get_dns_client_ip", return_value=(self.DNS_IP, "ok")):
-            self.assertEqual(client._select_update_ip(), self.DNS_IP)
-            self.assertEqual(client._last_ip_source, "dns:client.example.com")
+            self.assertEqual(client._select_update_ip(), "0.0.0.0")
+            self.assertEqual(client._last_ip_source, "public:none")
 
     def test_get_public_client_ip_returns_zero_when_all_lookups_fail(self):
         client, log_file = self._build_client()
@@ -122,13 +123,13 @@ class TestUDPClientDNSIP(unittest.TestCase):
             self.assertEqual(client._select_update_ip(), self.PUBLIC_FALLBACK_IP)
             self.assertEqual(client._last_ip_source, "https://ifconfig.me/ip")
 
-    def test_select_update_ip_router_then_public_then_dns(self):
+    def test_select_update_ip_skips_when_router_and_public_sources_fail(self):
         client, log_file = self._build_client()
         self._remember_temp(log_file)
         client._wan_ip_source_url = "http://router.local/wan-ip"
         with patch.object(client, "_get_router_wan_ip", return_value=("0.0.0.0", "http://router.local/wan-ip")), patch.object(client, "_get_public_client_ip", return_value=("0.0.0.0", "public:none")), patch.object(client, "_get_dns_client_ip", return_value=(self.DNS_IP, "ok")):
-            self.assertEqual(client._select_update_ip(), self.DNS_IP)
-            self.assertEqual(client._last_ip_source, "dns:client.example.com")
+            self.assertEqual(client._select_update_ip(), "0.0.0.0")
+            self.assertEqual(client._last_ip_source, "public:none")
 
     def test_select_update_ip_router_required_blocks_public_fallback(self):
         client, log_file = self._build_client()
@@ -190,11 +191,12 @@ class TestUDPClientDNSIP(unittest.TestCase):
         client._connected_server_ip = "54.249.229.136"
         self.assertEqual(client._format_connectivity_text(), "connected(timov4.qinyupeng.com@54.249.229.136)")
 
-    def test_update_log_has_no_send_field(self):
+    def test_update_log_shows_observed_and_resolved_ips(self):
         client, log_file = self._build_client()
         self._remember_temp(log_file)
-        message = client._format_update_log(self.DNS_IP, "connected(timov4.qinyupeng.com@54.249.229.136)", "https://api.ipify.org")
-        self.assertEqual(message, f"[client={self.DNS_IP}(source=https://api.ipify.org)] [domain=client.example.com@{self.DNS_IP}] [connectivity=connected(timov4.qinyupeng.com@54.249.229.136)]||")
+        with patch.object(client, "_get_dns_client_ip", return_value=(self.DNS_IP, "ok")):
+            message = client._format_update_log(self.PUBLIC_IP, "connected(timov4.qinyupeng.com@54.249.229.136)", "https://api.ipify.org")
+        self.assertEqual(message, f"[client={self.PUBLIC_IP}(source=https://api.ipify.org)] [domain=client.example.com@{self.DNS_IP}] [connectivity=connected(timov4.qinyupeng.com@54.249.229.136)]||")
 
 
 if __name__ == "__main__":
