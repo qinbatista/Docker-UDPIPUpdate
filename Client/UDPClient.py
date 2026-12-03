@@ -62,7 +62,7 @@ class UDPClient:
         else:
             update_interval_seconds = int(os.environ.get("UPDATE_INTERVAL_SECONDS", "60"))
         self._update_interval_seconds = max(60, update_interval_seconds)
-        self._udp_port = int(os.environ.get("UDP_SERVER_PORT", "7171"))
+        self._udp_port = int(os.environ.get("UDP_SERVER_PORT", "7010"))
 
     def __log(self, message):
         if self._log_file == "-":

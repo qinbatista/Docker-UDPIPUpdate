@@ -4,5 +4,5 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && apk add --no-cache aws-cli
 COPY UDPServer.py LightSailManager.py ECSManager.py ./
-EXPOSE 7171/udp
+EXPOSE 7010/udp
 CMD ["python3", "-u", "/app/UDPServer.py"]

@@ -12,7 +12,7 @@ SERVER_DOMAIN_NAME=receiver.example.net
 UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key
 ```
 
-Keep the same private report key on both hosts. Change the bind-mount source to the absolute path of your key file. The receiver uses UDP port `7171` by default. Set `UDP_SERVER_PORT` in the client environment for a receiver on a different port.
+Keep the same private report key on both hosts. Change the bind-mount source to the absolute path of your key file. The client and receiver use UDP port `7010` by default. Update an existing `UDP_SERVER_PORT` override to match the deployed receiver.
 
 ```sh
 docker pull qinbatista/udpclient:latest
@@ -36,7 +36,7 @@ Run the bridge on the Mac host if Docker Desktop receives synthetic DNS answers 
 python3 Client/MacUDPBridge.py --interface en0 --gateway 192.168.1.1 --receiver receiver.example.net
 ```
 
-The bridge reads the router's WAN IPv4 over NAT-PMP and forwards the container's datagrams over the physical interface. It uses the router's DNS to resolve the receiver. Keep the bridge running with the container. Use these entries in `udpclient.env` alongside the DNS record and key settings.
+The bridge reads the router's WAN IPv4 over NAT-PMP and forwards the container's datagrams over the physical interface. It listens on loopback UDP `7010` and forwards reports to the receiver on UDP `7010`. It uses the router's DNS to resolve the receiver. Keep the bridge running with the container. Use these entries in `udpclient.env` alongside the DNS record and key settings.
 
 ```dotenv
 SERVER_DOMAIN_NAME_OVERRIDE=host.docker.internal
@@ -52,10 +52,21 @@ Use a user LaunchAgent for the bridge and enable Docker Desktop's sign-in startu
 Generate a 32-byte report key and provision it privately on both hosts. Set `UDP_REPORT_DOMAIN` to the single record the receiver may update. The receiver's private environment also contains `IPV4_DOMAIN_UPDATE_LAMBDA`, `SERVER_DOMAIN_NAME`, and `UDP_REPORT_KEY_FILE`. Set `UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key` and bind mount the same key read-only.
 
 ```sh
-docker run -d --name udpserver --restart unless-stopped --publish 7171:7171/udp --env-file ./udpserver.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/udpserver:latest
+docker run -d --name udpserver --restart unless-stopped --publish 7010:7010/udp --env-file ./udpserver.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/udpserver:latest
 ```
 
-Allow UDP `7171` to reach the receiver. The receiver verifies the report and submits a DNS update when the observed address differs.
+Allow UDP `7010` to reach the receiver. The receiver verifies the report and submits a DNS update when the observed address differs.
+
+### Shared forwarding range
+
+Use this port plan when the VPN and the IP update receiver share a single TCP/UDP `7000–7010` forwarding rule.
+
+| Port | Protocol | Purpose |
+| --- | --- | --- |
+| `7000–7003` | TCP and UDP | Existing VPN allocation. |
+| `7004–7009` | TCP and UDP | Reserved for future services. |
+| `7010` | UDP | Authenticated public IPv4 reports to the DNS update receiver. |
+| `7010` | TCP | Reserved for a future service. |
 
 ## Image releases
 

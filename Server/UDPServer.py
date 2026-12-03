@@ -17,7 +17,7 @@ from LightSailManager import LightSail
 
 
 class UDPServer:
-    def __init__(self, port=7171, log_file=None):
+    def __init__(self, port=7010, log_file=None):
         self.port = port
         key_path = os.environ.get("UDP_REPORT_KEY_FILE")
         self._report_key = Path(key_path).read_bytes() if key_path else None

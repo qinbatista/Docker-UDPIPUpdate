@@ -9,6 +9,9 @@ import sys
 import threading
 
 
+UDP_REPORT_PORT = 7010
+
+
 class MacBridge:
     def __init__(self, interface, gateway, receiver):
         self.interface = socket.if_nametoindex(interface)
@@ -49,7 +52,7 @@ class MacBridge:
                 continue
             if address.is_global:
                 with self.physical_udp() as channel:
-                    channel.sendto(packet, (str(address), 7171))
+                    channel.sendto(packet, (str(address), UDP_REPORT_PORT))
                 return
         raise ValueError('The router DNS did not return a public receiver address')
 
@@ -86,7 +89,7 @@ def main():
             pass
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reports:
-        reports.bind(('127.0.0.1', 7171))
+        reports.bind(('127.0.0.1', UDP_REPORT_PORT))
         with HTTPServer(('127.0.0.1', 15351), WanHandler) as wan:
             threading.Thread(target=wan.serve_forever, daemon=True).start()
             print('UDP bridge ready on loopback', flush=True)
