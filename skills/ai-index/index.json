@@ -74,6 +74,13 @@
           "symbol": "UDPServer.receive_loop",
           "anchor": "def receive_loop(self):",
           "summary": "Authenticate the report and compare the received address with DNS before invoking the updater."
+        },
+        {
+          "id": "authenticate-report",
+          "file": "Server/UDPServer.py",
+          "symbol": "UDPServer._decode_report",
+          "anchor": "def _decode_report(self, data):",
+          "summary": "Select the configured key for the requested hostname and enforce that hostname's replay boundary."
         }
       ]
     },

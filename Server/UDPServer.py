@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import hmac
+import json
 import os
 import threading
 import time
@@ -19,19 +20,15 @@ from LightSailManager import LightSail
 class UDPServer:
     def __init__(self, port=7010, log_file=None):
         self.port = port
-        key_path = os.environ.get("UDP_REPORT_KEY_FILE")
-        self._report_key = Path(key_path).read_bytes() if key_path else None
-        self._report_domain = os.environ.get("UDP_REPORT_DOMAIN", "").strip().lower().rstrip(".")
-        self._listen_host = os.environ.get("UDP_LISTEN_HOST", "" if key_path else "127.0.0.1")
-        self._last_report_time = 0
+        self._report_keys = self._load_report_keys()
+        self._listen_host = os.environ.get("UDP_LISTEN_HOST", "" if self._report_keys else "127.0.0.1")
+        self._last_report_times = {}
         self.lambda_url = os.environ.get("IPV4_DOMAIN_UPDATE_LAMBDA", "")
-        if self._report_key is not None:
-            if len(self._report_key) != 32 or not self._report_domain:
-                raise ValueError("Set a 32-byte UDP_REPORT_KEY_FILE and the allowed UDP_REPORT_DOMAIN.")
+        if self._report_keys:
             if not self.lambda_url:
                 raise ValueError("Set IPV4_DOMAIN_UPDATE_LAMBDA in the receiver runtime.")
         elif self._listen_host != "127.0.0.1":
-            raise ValueError("An externally bound UDP receiver requires UDP_REPORT_KEY_FILE.")
+            raise ValueError("An externally bound UDP receiver requires a configured report key.")
         self.server_socket = socket(AF_INET, SOCK_DGRAM)
         log_file = log_file or os.environ.get("UDP_SERVER_LOG_FILE")
         if not log_file:
@@ -57,13 +54,39 @@ class UDPServer:
         self.running = True
         self._ipv4_services = ["https://checkip.amazonaws.com", "https://api.ipify.org", "https://ifconfig.me/ip", "https://ipinfo.io/ip"]
         self._ipv6_services = ["https://api6.ipify.org", "https://ifconfig.co/ip", "https://ipv6.icanhazip.com", "https://ip6.seeip.org"]
-        if self._report_key is None:
+        if not self._report_keys:
             self.log(f"Initial IPv4={self.get_ipv4()}, Initial IPv6={self.get_ipv6()}")
-        self.__light_sail = LightSail() if self._report_key is None else None
+        self.__light_sail = None if self._report_keys else LightSail()
         self.excluded_domains = ["la.qinyupeng.com", "timov4.qyp.life"]
         self.excluded_ips_cache = {"ips": set(), "last_updated": 0}
         self._server_domain_name = (os.environ.get("SERVER_DOMAIN_NAME", "") or "").strip()
         self._server_ip_snapshot = self._resolve_domain_ipv4(self._server_domain_name)[0] or "-"
+
+    @staticmethod
+    def _load_report_keys():
+        paths = {}
+        legacy_path = os.environ.get("UDP_REPORT_KEY_FILE")
+        if legacy_path:
+            legacy_domain = os.environ.get("UDP_REPORT_DOMAIN", "").strip().lower().rstrip(".")
+            if not legacy_domain:
+                raise ValueError("Set UDP_REPORT_DOMAIN for UDP_REPORT_KEY_FILE.")
+            paths[legacy_domain] = legacy_path
+
+        clients_file = os.environ.get("UDP_REPORT_CLIENT_KEYS_FILE")
+        if clients_file:
+            clients = json.loads(Path(clients_file).read_text(encoding="utf-8"))
+            if not isinstance(clients, dict) or not clients:
+                raise ValueError("UDP_REPORT_CLIENT_KEYS_FILE must map hostnames to key file paths.")
+            for hostname, key_path in clients.items():
+                domain = hostname.strip().lower().rstrip(".")
+                if not domain or domain in paths or not isinstance(key_path, str) or not key_path:
+                    raise ValueError("Each UDP report hostname must have one key file.")
+                paths[domain] = key_path
+
+        keys = {domain: Path(key_path).read_bytes() for domain, key_path in paths.items()}
+        if any(len(key) != 32 for key in keys.values()) or len(set(keys.values())) != len(keys):
+            raise ValueError("Each UDP report hostname must have a distinct 32-byte key.")
+        return keys
 
     def log(self, msg):
         ts = datetime.now(self.timezone).strftime("%Y-%m-%d %H:%M:%S")
@@ -251,29 +274,33 @@ class UDPServer:
             return False
 
     def _decode_report(self, data):
-        if self._report_key is None:
+        if not self._report_keys:
             return data.decode("utf-8").strip().split(",")
 
         message, separator, signature = data.rpartition(b",")
         if not separator or len(signature) != 64:
             return []
-        expected_signature = hmac.new(self._report_key, message, "sha256").hexdigest().encode("ascii")
-        if not hmac.compare_digest(signature, expected_signature):
+        try:
+            fields = message.decode("utf-8").split(",")
+        except UnicodeDecodeError:
             return []
-        fields = message.decode("utf-8").split(",")
         if len(fields) != 5:
             return []
         domain, protocol, address, connectivity, timestamp = fields
-        if domain != self._report_domain or protocol != "v4" or connectivity not in {"0", "1"}:
+        key = self._report_keys.get(domain)
+        if key is None or protocol != "v4" or connectivity not in {"0", "1"}:
+            return []
+        expected_signature = hmac.new(key, message, "sha256").hexdigest().encode("ascii")
+        if not hmac.compare_digest(signature, expected_signature):
             return []
         if not timestamp.isascii() or not timestamp.isdecimal():
             return []
         reported_at = int(timestamp)
-        if abs(time.time() - reported_at) > 180 or reported_at <= self._last_report_time:
+        if abs(time.time() - reported_at) > 180 or reported_at <= self._last_report_times.get(domain, 0):
             return []
         if not self._normalize_global_ipv4(address):
             return []
-        self._last_report_time = reported_at
+        self._last_report_times[domain] = reported_at
         return fields[:4]
 
     def restart_udp_server(self):
@@ -334,7 +361,7 @@ class UDPServer:
                                 else:
                                     failed_msg = self._format_client_server_update_log(sender_ip, reported_ip, domain_name, dns_ip, "not_updated", "lambda_call_failed")
                                     self._log_periodic_state(decision_key, failed_msg, self._receive_log_interval_seconds)
-                            if self._report_key is None and connectivity == "0":
+                            if not self._report_keys and connectivity == "0":
                                 if domain_name not in self.connectivity_0_start_time:
                                     self.connectivity_0_start_time[domain_name] = time.time()
                                 else:
@@ -403,7 +430,7 @@ class UDPServer:
         return t
 
     def start(self):
-        if self._report_key is None and self._server_domain_name:
+        if not self._report_keys and self._server_domain_name:
             self.start_ip_monitor_thread()
         self.receive_loop()
 

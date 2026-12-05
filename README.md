@@ -65,6 +65,8 @@ docker run -d --name aws-ddns-server --restart unless-stopped --publish 7010:701
 
 Allow UDP `7010` to reach the receiver. The receiver verifies the report and submits a DNS update when the observed address differs.
 
+To receive reports for more than one DNS record, give each client a distinct report key. Set `UDP_REPORT_CLIENT_KEYS_FILE` to a privately mounted JSON file such as `{"host.example.net":"/run/aws-ddns/host.key"}`, and mount each referenced 32-byte key read-only. An existing `UDP_REPORT_DOMAIN` and `UDP_REPORT_KEY_FILE` pair can remain configured alongside the additional hostnames.
+
 Keep the report key and AWS Lambda endpoint in the server's private runtime configuration. To keep a file log, mount its parent directory and set `UDP_SERVER_LOG_FILE` to the path inside that directory.
 
 ## Start a direct reporter
