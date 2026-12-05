@@ -76,6 +76,31 @@
           "summary": "Authenticate the report and compare the received address with DNS before invoking the updater."
         }
       ]
+    },
+    {
+      "id": "report",
+      "summary": "Send the local public IPv4 directly to the configured AWS Lambda endpoint",
+      "document": "skills/ai-index/report.md",
+      "sources": [
+        "Report"
+      ],
+      "dependencies": [],
+      "code_targets": [
+        {
+          "id": "direct-request",
+          "file": "Report/AWSDDNSReport.py",
+          "symbol": "report_once",
+          "anchor": "def report_once(command):",
+          "summary": "Run one IPv4 request and log its result without exposing credentials."
+        },
+        {
+          "id": "request-configuration",
+          "file": "Report/AWSDDNSReport.py",
+          "symbol": "build_curl_command",
+          "anchor": "def build_curl_command():",
+          "summary": "Build the direct request from the private endpoint or curl configuration."
+        }
+      ]
     }
   ]
 }

@@ -1,9 +1,9 @@
 ---
 name: docker-disaster-recovery
-description: Restore Docker-UDPIPUpdate from GitHub and verified private Google Drive runtime bundles after Docker host loss.
+description: Restore AWS DDNS from GitHub and verified private Google Drive runtime bundles after Docker host loss.
 ---
 
-# Docker-UDPIPUpdate recovery
+# AWS DDNS recovery
 
 Discover the current container/image mapping from Docker inspection and this repository’s deployment files. Do not assume that this source repository is active on the target host.
 

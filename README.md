@@ -1,4 +1,10 @@
-# UDP IP Update System
+# AWS DDNS
+
+| Container | Purpose |
+| --- | --- |
+| `aws-ddns-client` | Sends its observed public IPv4 to the server on UDP 7010. |
+| `aws-ddns-server` | Validates the signed report and calls AWS Lambda when the DNS record needs an update. |
+| `aws-ddns-report` | Calls an AWS Lambda endpoint directly to update this host's public IPv4. |
 
 ## Start the public client image
 
@@ -15,9 +21,9 @@ UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key
 Keep the same private report key on both hosts. Change the bind-mount source to the absolute path of your key file. The client and receiver use UDP port `7010` by default. Update an existing `UDP_SERVER_PORT` override to match the deployed receiver.
 
 ```sh
-docker pull qinbatista/udpclient:latest
-docker run -d --name udpclient --restart unless-stopped --env-file ./udpclient.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/udpclient:latest
-docker logs udpclient
+docker pull qinbatista/aws-ddns-client:latest
+docker run -d --name aws-ddns-client --restart unless-stopped --env-file ./udpclient.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/aws-ddns-client:latest
+docker logs aws-ddns-client
 ```
 
 For a one-shot check, run the same image with the same environment and mount, and append `python3 /UDPClient.py --once` after the image name. A successful exit confirms the datagram was sent. Confirm the received report and DNS result at the receiver. Existing `CLIENT_DOMAIN_NAME_OVERRIDE` and `SERVER_DOMAIN_NAME_OVERRIDE` values take precedence over their base runtime variables.
@@ -52,10 +58,23 @@ Use a user LaunchAgent for the bridge and enable Docker Desktop's sign-in startu
 Generate a 32-byte report key and provision it privately on both hosts. Set `UDP_REPORT_DOMAIN` to the single record the receiver may update. The receiver's private environment also contains `IPV4_DOMAIN_UPDATE_LAMBDA`, `SERVER_DOMAIN_NAME`, and `UDP_REPORT_KEY_FILE`. Set `UDP_REPORT_KEY_FILE=/run/udpipupdate/report.key` and bind mount the same key read-only.
 
 ```sh
-docker run -d --name udpserver --restart unless-stopped --publish 7010:7010/udp --env-file ./udpserver.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/udpserver:latest
+docker run -d --name aws-ddns-server --restart unless-stopped --publish 7010:7010/udp --env-file ./udpserver.env --mount "type=bind,source=/absolute/path/report.key,target=/run/udpipupdate/report.key,readonly" qinbatista/aws-ddns-server:latest
 ```
 
 Allow UDP `7010` to reach the receiver. The receiver verifies the report and submits a DNS update when the observed address differs.
+
+Keep the report key and AWS Lambda endpoint in the server's private runtime configuration. To keep a file log, mount its parent directory and set `UDP_SERVER_LOG_FILE` to the path inside that directory.
+
+## Start a direct reporter
+
+Set `AWS_LAMBDA` in a private environment file to the HTTPS Lambda endpoint for this host's record. The default is an IPv4 request at startup and every 30 seconds. A host with an existing curl configuration can mount it read-only and set `AWS_DDNS_CURL_CONFIG` to its container path in place of `AWS_LAMBDA`. Set `AWS_DDNS_HTTP_METHOD=POST` for an endpoint that expects POST.
+
+```sh
+docker run -d --name aws-ddns-report --restart unless-stopped --env-file ./aws-ddns-report.env qinbatista/aws-ddns-report:latest
+docker logs aws-ddns-report
+```
+
+Set `AWS_DDNS_INTERVAL_SECONDS` to change the interval. Set `AWS_DDNS_ALIGN_INTERVAL=1` with `AWS_DDNS_INTERVAL_SECONDS=3600` to run at startup and on the hour. Use `--once` as the image command for one request. To keep a rotating file log, mount its parent directory and set `AWS_DDNS_LOG_FILE` to the path inside that directory.
 
 ### Shared forwarding range
 
@@ -70,4 +89,4 @@ Use this port plan when the VPN and the IP update receiver share a single TCP/UD
 
 ## Image releases
 
-The GitHub workflow publishes a client image tagged with the source commit, pulls both architecture variants anonymously, and checks that each sends a valid signed datagram before promoting the digest to `latest`. Receiver source changes also trigger the receiver image build.
+The GitHub workflow publishes all three images tagged with the same source commit for Linux AMD64 and ARM64. It pulls both client variants anonymously and checks that each sends a valid signed datagram before promoting the release to `latest`.

@@ -1,12 +1,13 @@
 ---
 name: ai-index
-description: "Find the Docker-UDPIPUpdate runtime, configuration, and verification owners."
+description: "Find the AWS DDNS runtime, configuration, and verification owners."
 ---
 
-# Docker-UDPIPUpdate AI index
+# AWS DDNS AI index
 
 - [Address reporting client](client.md)
 - [Address update receiver](server.md)
+- [Direct AWS Lambda reporter](report.md)
 - [Repository ownership](repository.md)
 - [Structure](structure.md)
 - [Verification](verification.md)

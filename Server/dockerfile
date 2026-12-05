@@ -1,5 +1,7 @@
 FROM python:3.10-alpine3.16
 
+ENV UDP_SERVER_LOG_FILE=-
+
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && apk add --no-cache aws-cli

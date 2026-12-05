@@ -33,6 +33,7 @@ class UDPServer:
         elif self._listen_host != "127.0.0.1":
             raise ValueError("An externally bound UDP receiver requires UDP_REPORT_KEY_FILE.")
         self.server_socket = socket(AF_INET, SOCK_DGRAM)
+        log_file = log_file or os.environ.get("UDP_SERVER_LOG_FILE")
         if not log_file:
             script_dir = os.path.dirname(os.path.abspath(__file__))
             log_file = os.path.join(script_dir, "udp_server.log")
@@ -68,8 +69,9 @@ class UDPServer:
         ts = datetime.now(self.timezone).strftime("%Y-%m-%d %H:%M:%S")
         formatted_msg = f"[{ts}] {msg}"
 
-        # Print log message to console
         print(formatted_msg)
+        if self.log_file == "-":
+            return
 
         with open(self.log_file, "a+") as f:
             f.write(formatted_msg + "\n")
