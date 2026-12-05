@@ -39,7 +39,7 @@ def report_once(command):
 def main():
     try:
         command = build_curl_command()
-        interval = int(os.environ.get("AWS_DDNS_INTERVAL_SECONDS", "30"))
+        interval = int(os.environ.get("AWS_DDNS_INTERVAL_SECONDS", "3600"))
         if interval < 1:
             raise ValueError("AWS_DDNS_INTERVAL_SECONDS must be positive.")
     except ValueError as error:
@@ -54,7 +54,7 @@ def main():
     if sys.argv[1:] == ["--once"]:
         return 0 if report_once(command) else 1
 
-    align_interval = os.environ.get("AWS_DDNS_ALIGN_INTERVAL") == "1"
+    align_interval = os.environ.get("AWS_DDNS_ALIGN_INTERVAL", "1") == "1"
     while True:
         report_once(command)
         time.sleep(interval - time.time() % interval if align_interval else interval)

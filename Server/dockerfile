@@ -1,6 +1,7 @@
 FROM python:3.10-alpine3.16
 
-ENV UDP_SERVER_LOG_FILE=-
+ENV UDP_SERVER_LOG_FILE=- \
+    IP_MONITOR_INTERVAL_SECONDS=3600
 
 WORKDIR /app
 COPY requirements.txt .

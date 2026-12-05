@@ -16,6 +16,9 @@ from pathlib import Path
 import requests
 
 
+DEFAULT_UPDATE_INTERVAL_SECONDS = 3600
+
+
 class UDPClient:
     def __init__(self, client_domain_name, server_domain_names, log_file=None):
         self._my_domain = client_domain_name
@@ -52,16 +55,17 @@ class UDPClient:
         self._connect_fail_threshold = max(1, int(os.environ.get("CONNECTIVITY_FAIL_THRESHOLD", "3")))
         self._disconnect_start_time = None
         self._disconnect_window_seconds = max(1, int(os.environ.get("DISCONNECT_WINDOW_SECONDS", "300")))
-        self._ping_interval_seconds = max(5, int(os.environ.get("PING_INTERVAL_SECONDS", "5")))
+        self._ping_interval_seconds = max(5, int(os.environ.get("PING_INTERVAL_SECONDS", str(DEFAULT_UPDATE_INTERVAL_SECONDS))))
         update_interval_minutes = os.environ.get("UPDATE_INTERVAL_MINUTES")
         if update_interval_minutes is not None:
             try:
                 update_interval_seconds = int(float(update_interval_minutes) * 60)
             except Exception:
-                update_interval_seconds = 60
+                update_interval_seconds = DEFAULT_UPDATE_INTERVAL_SECONDS
         else:
-            update_interval_seconds = int(os.environ.get("UPDATE_INTERVAL_SECONDS", "60"))
+            update_interval_seconds = int(os.environ.get("UPDATE_INTERVAL_SECONDS", str(DEFAULT_UPDATE_INTERVAL_SECONDS)))
         self._update_interval_seconds = max(60, update_interval_seconds)
+        self._align_update_interval = os.environ.get("UPDATE_ALIGN_INTERVAL", "1") == "1"
         self._udp_port = int(os.environ.get("UDP_SERVER_PORT", "7010"))
 
     def __log(self, message):
@@ -216,7 +220,7 @@ class UDPClient:
                     result = subprocess.run(
                         ["ping", count_flag, "1", server_ip],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        timeout=self._ping_interval_seconds,
+                        timeout=min(10, self._ping_interval_seconds),
                         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                     )
                     if result.returncode == 0:
@@ -335,7 +339,8 @@ class UDPClient:
                     self.report_once(udp_client)
                 except (OSError, ValueError) as error:
                     self.__log(f"[{datetime.now():%Y-%m-%d %H:%M:%S}][update] cycle_error={error}")
-                time.sleep(self._update_interval_seconds)
+                interval = self._update_interval_seconds
+                time.sleep(interval - time.time() % interval if self._align_update_interval else interval)
 
 
 if __name__ == "__main__":

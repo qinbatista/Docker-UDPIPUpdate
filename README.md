@@ -10,6 +10,8 @@
 
 The client reports a freshly observed public IPv4 to your UDP receiver. It supports Linux AMD64 and ARM64. Set the DNS record you own, the receiver address, and the path of the receiver's shared 32-byte report key.
 
+The client sends a report at startup and at the start of each hour by default. The server listens continuously on UDP 7010 and calls AWS when the reported IPv4 differs from DNS. The client also checks receiver reachability hourly. `UPDATE_INTERVAL_SECONDS`, `UPDATE_ALIGN_INTERVAL`, and `PING_INTERVAL_SECONDS` control the client schedule.
+
 Save the following as `udpclient.env` and substitute your deployment values.
 
 ```dotenv
@@ -67,14 +69,14 @@ Keep the report key and AWS Lambda endpoint in the server's private runtime conf
 
 ## Start a direct reporter
 
-Set `AWS_LAMBDA` in a private environment file to the HTTPS Lambda endpoint for this host's record. The default is an IPv4 request at startup and every 30 seconds. A host with an existing curl configuration can mount it read-only and set `AWS_DDNS_CURL_CONFIG` to its container path in place of `AWS_LAMBDA`. Set `AWS_DDNS_HTTP_METHOD=POST` for an endpoint that expects POST.
+Set `AWS_LAMBDA` in a private environment file to the HTTPS Lambda endpoint for this host's record. The default is an IPv4 request at startup and at the start of each hour. A host with an existing curl configuration can mount it read-only and set `AWS_DDNS_CURL_CONFIG` to its container path in place of `AWS_LAMBDA`. Set `AWS_DDNS_HTTP_METHOD=POST` for an endpoint that expects POST.
 
 ```sh
 docker run -d --name aws-ddns-report --restart unless-stopped --env-file ./aws-ddns-report.env qinbatista/aws-ddns-report:latest
 docker logs aws-ddns-report
 ```
 
-Set `AWS_DDNS_INTERVAL_SECONDS` to change the interval. Set `AWS_DDNS_ALIGN_INTERVAL=1` with `AWS_DDNS_INTERVAL_SECONDS=3600` to run at startup and on the hour. Use `--once` as the image command for one request. To keep a rotating file log, mount its parent directory and set `AWS_DDNS_LOG_FILE` to the path inside that directory.
+Set `AWS_DDNS_INTERVAL_SECONDS` to change the interval and `AWS_DDNS_ALIGN_INTERVAL=0` to wait a full interval between requests. Use `--once` as the image command for one request. To keep a rotating file log, mount its parent directory and set `AWS_DDNS_LOG_FILE` to the path inside that directory.
 
 ### Shared forwarding range
 
